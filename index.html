@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>統計製程管制 SPC Control Charts</title>
+<style>
+:root{--bg:#0f141b;--card:#1a222e;--card2:#212c3b;--ink:#e8eef5;--mut:#9db0c3;--acc:#f0a832;--acc2:#3ec6b8;--bad:#f06464;--line:#31415560;--radius:14px}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:22px 16px 8px;max-width:1080px;margin:auto}h1{margin:0;font-size:1.65rem}h1 small{display:block;font-size:.85rem;color:var(--acc);letter-spacing:.12em;font-weight:600}
+.sub{color:var(--mut);margin:.4em 0 0}main{max-width:1080px;margin:auto;padding:12px 16px 28px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+h2{margin:0 0 10px;font-size:1.05rem}h2 .tag{font-size:.72rem;color:var(--bg);background:var(--acc);border-radius:99px;padding:2px 8px;vertical-align:2px;margin-left:6px}
+.grid{display:grid;gap:10px}.g2{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}.g4{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+.stat{background:var(--card2);border-radius:10px;padding:10px 12px}.stat b{display:block;font-size:1.2rem;color:var(--acc2);font-variant-numeric:tabular-nums}.stat span{color:var(--mut);font-size:.8rem}
+label{font-size:.82rem;color:var(--mut);display:grid;gap:4px}input,select,button{font:inherit;color:var(--ink);background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0}
+button{background:var(--acc);color:#1a1206;font-weight:700;border:0;cursor:pointer;padding:9px 16px}button.ghost{background:var(--card2);color:var(--ink);border:1px solid var(--line);font-weight:600}
+button[aria-pressed=true]{background:var(--acc2);color:#06231f}input[type=range]{padding:0;accent-color:var(--acc)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}.row>*{flex:1 1 130px}.row button{flex:0 1 auto}
+canvas{width:100%;height:auto;display:block;background:var(--card2);border-radius:10px}
+.note{color:var(--mut);font-size:.85rem}.warn{color:var(--bad);font-weight:600}.ok{color:var(--acc2);font-weight:600}
+table{border-collapse:collapse;width:100%;font-size:.88rem;font-variant-numeric:tabular-nums}th,td{padding:6px;border-bottom:1px solid var(--line);text-align:right}th{color:var(--mut)}td:first-child,th:first-child{text-align:left}
+.tblwrap{overflow-x:auto}footer{max-width:1080px;margin:auto;padding:0 16px 30px;color:var(--mut);font-size:.8rem}
+.eq{font-family:ui-monospace,monospace;background:var(--card2);border-radius:8px;padding:8px 12px;font-size:.85rem;overflow-x:auto;white-space:nowrap}
+ul{margin:.3em 0;padding-left:1.2em}.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+</style>
+</head>
+<body>
+<header>
+<h1><small>STATISTICAL PROCESS CONTROL</small>統計製程管制 SPC</h1>
+<p class="sub">模擬帶有可歸因原因（assignable cause）的製程：X̄–R、CUSUM、EWMA 三種管制圖、Western Electric 判讀規則、Cp/Cpk 與平均連串長度 ARL。</p>
+</header>
+<main>
+<section class="card">
+<h2>製程模擬<span class="tag">Phase I / II</span></h2>
+<div class="grid g2">
+<label>目標平均 μ₀<input id="mu0" type="number" step="0.1" value="100"></label>
+<label>製程 σ<input id="sigma" type="number" step="0.05" min="0.05" value="1"></label>
+<label>子組大小 n <span id="nVal">5</span><input id="nSub" type="range" min="2" max="10" step="1" value="5"></label>
+<label>子組數 <span id="mVal">40</span><input id="mSub" type="range" min="20" max="80" step="1" value="40"></label>
+<label>偏移發生於子組 #<input id="shiftAt" type="number" min="2" value="26"></label>
+<label>偏移量（σ 單位）<span id="shiftVal">1.0σ</span><input id="shift" type="range" min="0" max="3" step="0.25" value="1"></label>
+<label>線性漂移（σ/子組）<input id="drift" type="number" step="0.01" value="0"></label>
+<label>隨機種子<input id="seed" type="number" value="7"></label>
+<label>規格下限 LSL<input id="lsl" type="number" step="0.5" value="96"></label>
+<label>規格上限 USL<input id="usl" type="number" step="0.5" value="104"></label>
+</div>
+<div class="row" style="margin-top:12px"><button id="regen" type="button">重新模擬</button>
+<span class="note">前 20 個子組為 Phase I（估計管制限），其後為 Phase II 監控；偏移預設發生在 Phase II。</span></div>
+<div class="grid g4" id="stats" style="margin-top:12px"></div>
+</section>
+
+<section class="card">
+<h2>管制圖</h2>
+<div class="tabs" id="chartTabs">
+<button type="button" data-chart="xbar" aria-pressed="true">X̄ 圖</button>
+<button type="button" data-chart="r" aria-pressed="false">R 圖</button>
+<button type="button" data-chart="cusum" aria-pressed="false">CUSUM</button>
+<button type="button" data-chart="ewma" aria-pressed="false">EWMA</button>
+</div>
+<div class="grid g2" style="margin-bottom:10px">
+<label>EWMA λ <span id="lamVal">0.20</span><input id="lambda" type="range" min="0.05" max="0.9" step="0.05" value="0.2"></label>
+<label>CUSUM k（σ<sub>x̄</sub> 單位）<input id="cusumK" type="number" step="0.1" min="0.1" value="0.5"></label>
+<label>CUSUM h（σ<sub>x̄</sub> 單位）<input id="cusumH" type="number" step="0.5" min="1" value="5"></label>
+<label>EWMA L<input id="ewmaL" type="number" step="0.1" min="1" value="3"></label>
+</div>
+<canvas id="chart" width="920" height="360"></canvas>
+<p class="note" id="chartNote"></p>
+<div id="signals"></div>
+</section>
+
+<section class="card">
+<h2>Western Electric 判讀規則（X̄ 圖）</h2>
+<ul class="note">
+<li>規則 1：任一點超出 3σ 管制限。</li>
+<li>規則 2：連續 3 點中有 2 點落在同側 2σ 之外（A 區或以外）。</li>
+<li>規則 3：連續 5 點中有 4 點落在同側 1σ 之外（B 區或以外）。</li>
+<li>規則 4：連續 8 點落在中心線同側。</li>
+</ul>
+<div id="weOut"></div>
+<p class="note">規則疊加能更快抓到小偏移，但誤報率也上升：四條規則全開時，管制內 ARL₀ 從 370 降到約 92（每 ~92 個子組誤報一次）。</p>
+</section>
+
+<section class="card">
+<h2>ARL：偵測速度比較</h2>
+<p class="eq">Shewhart ARL(δ) = 1 / [1 − Φ(3−δ√n) + Φ(−3−δ√n)]　·　CUSUM/EWMA 以蒙地卡羅估計</p>
+<div class="tblwrap"><table id="arlTable">
+<thead><tr><th>偏移 δ（σ）</th><th>X̄ (Shewhart)</th><th>CUSUM k=0.5,h=5</th><th>EWMA λ=0.2,L=3</th></tr></thead>
+<tbody id="arlBody"></tbody></table></div>
+<div class="row" style="margin-top:10px"><button id="runArl" type="button">蒙地卡羅估計 ARL</button>
+<span class="note">以目前 n 模擬每種偏移 400 次連串（上限 2000 點截尾）。小偏移（≤1σ）時 CUSUM/EWMA 快數倍；大偏移時三者相近。</span></div>
+</section>
+
+<section class="card">
+<h2>怎麼選圖</h2>
+<p class="note"><b>X̄–R</b> 對大偏移（≥2σ）反應快、現場易懂，但對 0.5–1σ 的緩慢漂移幾乎無感。<b>CUSUM</b> 累積所有歷史資訊，對小偏移最靈敏（k 取目標偏移的一半），適合化學製程與精密加工。<b>EWMA</b> 以指數權重遺忘過去，λ 越小越靈敏但反應越遲鈍，且能兼作預測。實務上常 X̄ 圖 + EWMA/CUSUM 並行：前者抓突發異常，後者抓緩慢漂移。Cp 只看散佈、Cpk 同時看置中——Cpk ≪ Cp 表示製程偏心，調中心比縮小 σ 便宜得多。</p>
+</section>
+</main>
+<footer>免責聲明：本網站為非營利教育用途之教學模型，模擬數據與管制限僅供學習 SPC 概念，不構成品質管制或製程放行之判定依據；實際應用請依 AIAG SPC 手冊與組織品質程序執行。</footer>
+
+<script>
+"use strict";
+/* ---------- math core ---------- */
+function mulberry32(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function makeGauss(rng){let spare=null;return()=>{if(spare!==null){const v=spare;spare=null;return v;}
+  let u=0,v=0,s=0;do{u=rng()*2-1;v=rng()*2-1;s=u*u+v*v;}while(s>=1||s===0);
+  const m=Math.sqrt(-2*Math.log(s)/s);spare=v*m;return u*m;};}
+function normCdf(z){const s=z<0?-1:1,x=Math.abs(z)/Math.SQRT2,t=1/(1+0.3275911*x);
+  const y=1-((((1.061405429*t-1.453152027)*t+1.421413741)*t-0.284496736)*t+0.254829592)*t*Math.exp(-x*x);
+  return 0.5*(1+s*y);}
+/* Xbar-R constants (AIAG SPC reference manual) */
+const CONSTANTS={2:{A2:1.880,D3:0,D4:3.267,d2:1.128},3:{A2:1.023,D3:0,D4:2.574,d2:1.693},
+4:{A2:0.729,D3:0,D4:2.282,d2:2.059},5:{A2:0.577,D3:0,D4:2.114,d2:2.326},
+6:{A2:0.483,D3:0,D4:2.004,d2:2.534},7:{A2:0.419,D3:0.076,D4:1.924,d2:2.704},
+8:{A2:0.373,D3:0.136,D4:1.864,d2:2.847},9:{A2:0.337,D3:0.184,D4:1.816,d2:2.970},
+10:{A2:0.308,D3:0.223,D4:1.777,d2:3.078}};
+function generateProcess(o){ // {mu0,sigma,n,m,shiftAt(1-based),shiftSigma,driftSigma,seed}
+  const rng=mulberry32(o.seed),g=makeGauss(rng),subs=[];
+  for(let i=0;i<o.m;i++){
+    const mu=o.mu0+o.sigma*((i+1>=o.shiftAt?o.shiftSigma:0)+o.driftSigma*i);
+    const vals=[];for(let j=0;j<o.n;j++)vals.push(mu+o.sigma*g());
+    subs.push(vals);
+  }return subs;
+}
+function subgroupStats(subs){return subs.map(v=>({mean:v.reduce((a,b)=>a+b,0)/v.length,
+  range:Math.max(...v)-Math.min(...v)}));}
+function xbarRLimits(phase1,n){ // phase1: array of {mean,range}
+  const c=CONSTANTS[n];
+  const xbarbar=phase1.reduce((a,s)=>a+s.mean,0)/phase1.length;
+  const rbar=phase1.reduce((a,s)=>a+s.range,0)/phase1.length;
+  return{xbarbar,rbar,sigmaHat:rbar/c.d2,
+    xUCL:xbarbar+c.A2*rbar,xLCL:xbarbar-c.A2*rbar,
+    rUCL:c.D4*rbar,rLCL:c.D3*rbar,constants:c};
+}
+function capability(mu,sigmaHat,overallSd,lsl,usl){
+  const cp=(usl-lsl)/(6*sigmaHat);
+  const cpk=Math.min(usl-mu,mu-lsl)/(3*sigmaHat);
+  const pp=(usl-lsl)/(6*overallSd);
+  const ppk=Math.min(usl-mu,mu-lsl)/(3*overallSd);
+  const ppm=(normCdf((lsl-mu)/overallSd)+1-normCdf((usl-mu)/overallSd))*1e6;
+  return{cp,cpk,pp,ppk,ppm};
+}
+/* Tabular CUSUM on subgroup means. K=k*sigX, H=h*sigX */
+function cusum(means,mu0,sigX,k,h){
+  const K=k*sigX,H=h*sigX;let sp=0,sm=0;const out=[];
+  means.forEach((x,i)=>{sp=Math.max(0,sp+(x-mu0)-K);sm=Math.max(0,sm-(x-mu0)-K);
+    out.push({i,sp,sm,signal:sp>H||sm>H});});
+  return{points:out,K,H};
+}
+function ewma(means,mu0,sigX,lambda,L){
+  let z=mu0;const out=[];
+  means.forEach((x,i)=>{z=lambda*x+(1-lambda)*z;
+    const t=i+1,half=L*sigX*Math.sqrt(lambda/(2-lambda)*(1-Math.pow(1-lambda,2*t)));
+    out.push({i,z,ucl:mu0+half,lcl:mu0-half,signal:z>mu0+half||z<mu0-half});});
+  return out;
+}
+/* Western Electric rules on standardized points z=(xbar-mu)/sigX */
+function westernElectric(zs){
+  const hits=[]; // {i,rule}
+  zs.forEach((z,i)=>{
+    if(Math.abs(z)>3)hits.push({i,rule:1});
+    if(i>=2){const w=zs.slice(i-2,i+1);
+      if(w.filter(v=>v>2).length>=2||w.filter(v=>v<-2).length>=2)hits.push({i,rule:2});}
+    if(i>=4){const w=zs.slice(i-4,i+1);
+      if(w.filter(v=>v>1).length>=4||w.filter(v=>v<-1).length>=4)hits.push({i,rule:3});}
+    if(i>=7){const w=zs.slice(i-7,i+1);
+      if(w.every(v=>v>0)||w.every(v=>v<0))hits.push({i,rule:4});}
+  });return hits;
+}
+function arlShewhart(delta,n){ // delta in process-sigma units
+  const d=delta*Math.sqrt(n);
+  return 1/(1-normCdf(3-d)+normCdf(-3-d));
+}
+/* Monte Carlo ARL for CUSUM / EWMA on subgroup means (standardized: sigX=1) */
+function simulateARL(kind,delta,n,opts){
+  const o=Object.assign({reps:400,seed:123,cap:2000,k:0.5,h:5,lambda:0.2,L:3},opts||{});
+  const rng=mulberry32(o.seed),g=makeGauss(rng),mu=delta*Math.sqrt(n);let total=0;
+  for(let r=0;r<o.reps;r++){
+    let sp=0,sm=0,z=0,rl=o.cap;
+    for(let t=1;t<=o.cap;t++){
+      const x=mu+g();
+      if(kind==="cusum"){sp=Math.max(0,sp+x-o.k);sm=Math.max(0,sm-x-o.k);
+        if(sp>o.h||sm>o.h){rl=t;break;}}
+      else{z=o.lambda*x+(1-o.lambda)*z;
+        const half=o.L*Math.sqrt(o.lambda/(2-o.lambda)*(1-Math.pow(1-o.lambda,2*t)));
+        if(Math.abs(z)>half){rl=t;break;}}
+    }total+=rl;
+  }return total/o.reps;
+}
+window.__app={CONSTANTS,generateProcess,subgroupStats,xbarRLimits,capability,cusum,ewma,
+  westernElectric,arlShewhart,simulateARL,normCdf,mulberry32};
+
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+const fmt=(v,d=3)=>Number.isFinite(v)?v.toFixed(d):"—";
+function stat(l,v){return `<div class="stat"><b>${v}</b><span>${l}</span></div>`;}
+let chartKind="xbar",state=null;
+function run(){
+  const mu0=parseFloat($("mu0").value),sigma=parseFloat($("sigma").value);
+  const n=+$("nSub").value,m=+$("mSub").value;
+  const subs=generateProcess({mu0,sigma,n,m,shiftAt:+$("shiftAt").value,
+    shiftSigma:+$("shift").value,driftSigma:parseFloat($("drift").value)||0,
+    seed:parseInt($("seed").value)||0});
+  const stats=subgroupStats(subs),phase1=stats.slice(0,20);
+  const lim=xbarRLimits(phase1,n);
+  const all=subs.flat(),grand=all.reduce((a,b)=>a+b,0)/all.length;
+  const overallSd=Math.sqrt(all.reduce((a,b)=>a+(b-grand)**2,0)/(all.length-1));
+  const cap=capability(lim.xbarbar,lim.sigmaHat,overallSd,parseFloat($("lsl").value),parseFloat($("usl").value));
+  const sigX=lim.sigmaHat/Math.sqrt(n);
+  const means=stats.map(s=>s.mean);
+  const cu=cusum(means,lim.xbarbar,sigX,parseFloat($("cusumK").value),parseFloat($("cusumH").value));
+  const ew=ewma(means,lim.xbarbar,sigX,+$("lambda").value,parseFloat($("ewmaL").value));
+  const zs=means.map(x=>(x-lim.xbarbar)/sigX);
+  const we=westernElectric(zs);
+  state={mu0,sigma,n,m,stats,lim,cap,sigX,means,cu,ew,we,shiftAt:+$("shiftAt").value};
+  const firstSig=a=>{const p=a.find(p=>p.signal&&p.i>=20);return p?"#"+(p.i+1):"未偵測";};
+  const xSig=means.findIndex((x,i)=>i>=20&&(x>lim.xUCL||x<lim.xLCL));
+  $("stats").innerHTML=
+    stat("X̿（Phase I）",fmt(lim.xbarbar))+stat("R̄",fmt(lim.rbar))+
+    stat("σ̂ = R̄/d₂",fmt(lim.sigmaHat))+stat("X̄ 管制限",fmt(lim.xLCL,2)+" ~ "+fmt(lim.xUCL,2))+
+    stat("Cp",fmt(cap.cp,2))+stat("Cpk",fmt(cap.cpk,2))+
+    stat("Pp / Ppk",fmt(cap.pp,2)+" / "+fmt(cap.ppk,2))+
+    stat("預估不良 ppm",fmt(cap.ppm,0))+
+    stat("X̄ 圖首次警報",xSig>=0?"#"+(xSig+1):"未偵測")+
+    stat("CUSUM 首次警報",firstSig(cu.points))+
+    stat("EWMA 首次警報",firstSig(ew));
+  $("weOut").innerHTML=we.length
+    ?"<ul class='note'>"+we.slice(0,14).map(h=>`<li>子組 #${h.i+1}：規則 ${h.rule}${h.i>=20?"（Phase II）":"（Phase I）"}</li>`).join("")+"</ul>"+(we.length>14?`<p class="note">…共 ${we.length} 次觸發</p>`:"")
+    :'<p class="note ok">無任何規則觸發。</p>';
+  drawChart();
+}
+function drawChart(){
+  if(!state)return;
+  const cv=$("chart");let ctx=null;try{ctx=cv.getContext("2d");}catch(e){}
+  const {stats,lim,cu,ew,shiftAt}=state;
+  let series,ucl,lcl,cl,note,signals=[];
+  if(chartKind==="xbar"){series=state.means;ucl=lim.xUCL;lcl=lim.xLCL;cl=lim.xbarbar;
+    note="X̄ 圖：紅點為超出 3σ 管制限。灰色直線標示偏移發生處。";
+    signals=series.map((v,i)=>v>ucl||v<lcl);}
+  else if(chartKind==="r"){series=stats.map(s=>s.range);ucl=lim.rUCL;lcl=lim.rLCL;cl=lim.rbar;
+    note="R 圖：監控子組內變異；R 圖失控時 X̄ 圖的管制限不可信。";
+    signals=series.map(v=>v>ucl||v<lcl);}
+  else if(chartKind==="cusum"){series=cu.points.map(p=>p.sp);ucl=cu.H;lcl=0;cl=0;
+    note="CUSUM 上側累積和 S⁺（下側 S⁻ 以橘線鏡像顯示於下方）；超過決策區間 H 即警報。";
+    signals=cu.points.map(p=>p.signal);}
+  else{series=ew.map(p=>p.z);cl=lim.xbarbar;ucl=null;lcl=null;
+    note="EWMA：管制限隨時間展開至穩態寬度 L·σx̄·√(λ/(2−λ))。";
+    signals=ew.map(p=>p.signal);}
+  $("chartNote").textContent=note;
+  const sigIdx=signals.map((s,i)=>s?i:-1).filter(i=>i>=0);
+  $("signals").innerHTML=sigIdx.length
+    ?`<p class="note">警報子組：<span class="warn">${sigIdx.map(i=>"#"+(i+1)).join("、")}</span></p>`
+    :'<p class="note ok">此圖無警報。</p>';
+  if(!ctx)return;
+  const W=cv.width,H=cv.height,padL=56,padR=16,padT=18,padB=34;
+  let lo,hi;
+  if(chartKind==="cusum"){hi=Math.max(cu.H*1.25,...series,...cu.points.map(p=>p.sm))*1.05;lo=-hi;}
+  else if(chartKind==="ewma"){lo=Math.min(...ew.map(p=>p.lcl),...series);hi=Math.max(...ew.map(p=>p.ucl),...series);}
+  else{lo=Math.min(lcl,...series);hi=Math.max(ucl,...series);}
+  const pad=(hi-lo)*0.08||1;lo-=pad;hi+=pad;
+  const X=i=>padL+i/(series.length-1)*(W-padL-padR);
+  const Y=v=>padT+(hi-v)/(hi-lo)*(H-padT-padB);
+  ctx.clearRect(0,0,W,H);
+  ctx.font="12px system-ui";ctx.textAlign="right";ctx.fillStyle="#9db0c3";
+  [hi-pad,cl,lo+pad].forEach(v=>ctx.fillText(fmt(v,2),padL-6,Y(v)+4));
+  const hline=(v,color,dash)=>{ctx.strokeStyle=color;ctx.lineWidth=1.4;ctx.setLineDash(dash||[]);
+    ctx.beginPath();ctx.moveTo(padL,Y(v));ctx.lineTo(W-padR,Y(v));ctx.stroke();ctx.setLineDash([]);};
+  if(chartKind==="ewma"){
+    ctx.strokeStyle="#f06464";ctx.lineWidth=1.4;
+    ["ucl","lcl"].forEach(k=>{ctx.beginPath();ew.forEach((p,i)=>i?ctx.lineTo(X(i),Y(p[k])):ctx.moveTo(X(i),Y(p[k])));ctx.stroke();});
+    hline(cl,"#9db0c3",[5,4]);
+  }else if(chartKind==="cusum"){
+    hline(cu.H,"#f06464");hline(-cu.H,"#f06464");hline(0,"#9db0c3",[5,4]);
+    ctx.strokeStyle="#f0a832";ctx.lineWidth=2;ctx.beginPath();
+    cu.points.forEach((p,i)=>i?ctx.lineTo(X(i),Y(-p.sm)):ctx.moveTo(X(i),Y(-p.sm)));ctx.stroke();
+  }else{hline(ucl,"#f06464");hline(lcl,"#f06464");hline(cl,"#9db0c3",[5,4]);}
+  // phase split + shift marker
+  ctx.strokeStyle="#5a6f87";ctx.setLineDash([3,5]);
+  ctx.beginPath();ctx.moveTo(X(19.5),padT);ctx.lineTo(X(19.5),H-padB);ctx.stroke();
+  if(shiftAt-1<series.length){ctx.strokeStyle="#f0a832";
+    ctx.beginPath();ctx.moveTo(X(shiftAt-1),padT);ctx.lineTo(X(shiftAt-1),H-padB);ctx.stroke();}
+  ctx.setLineDash([]);ctx.fillStyle="#9db0c3";ctx.textAlign="center";
+  ctx.fillText("Phase I",X(9),H-12);ctx.fillText("Phase II",X((20+series.length-1)/2),H-12);
+  ctx.strokeStyle="#3ec6b8";ctx.lineWidth=2;ctx.beginPath();
+  series.forEach((v,i)=>i?ctx.lineTo(X(i),Y(v)):ctx.moveTo(X(i),Y(v)));ctx.stroke();
+  series.forEach((v,i)=>{ctx.fillStyle=signals[i]?"#f06464":"#3ec6b8";
+    ctx.beginPath();ctx.arc(X(i),Y(v),signals[i]?5:3.4,0,7);ctx.fill();});
+}
+function arlTable(fill){
+  const n=+$("nSub").value,deltas=[0,0.5,1,1.5,2,3];
+  $("arlBody").innerHTML=deltas.map(d=>`<tr><td>${d}</td><td>${fmt(arlShewhart(d,n),1)}</td>`+
+    `<td data-arl="cusum-${d}">—</td><td data-arl="ewma-${d}">—</td></tr>`).join("");
+  if(fill)deltas.forEach(d=>{
+    document.querySelector(`[data-arl="cusum-${d}"]`).textContent=fmt(simulateARL("cusum",d,n,{seed:1000+d*10}),1);
+    document.querySelector(`[data-arl="ewma-${d}"]`).textContent=fmt(simulateARL("ewma",d,n,{seed:2000+d*10}),1);
+  });
+}
+$("chartTabs").addEventListener("click",e=>{
+  const b=e.target.closest("[data-chart]");if(!b)return;chartKind=b.dataset.chart;
+  document.querySelectorAll("#chartTabs button").forEach(x=>x.setAttribute("aria-pressed",x===b));
+  drawChart();
+});
+[["nSub","nVal",v=>v],["mSub","mVal",v=>v],["shift","shiftVal",v=>(+v).toFixed(2)+"σ"],
+ ["lambda","lamVal",v=>(+v).toFixed(2)]].forEach(([id,out,f])=>
+  $(id).addEventListener("input",e=>{$(out).textContent=f(e.target.value);run();arlTable(false);}));
+["mu0","sigma","shiftAt","drift","seed","lsl","usl","cusumK","cusumH","ewmaL"].forEach(id=>
+  $(id).addEventListener("input",run));
+$("regen").addEventListener("click",()=>{$("seed").value=(parseInt($("seed").value)||0)+1;run();});
+$("runArl").addEventListener("click",()=>arlTable(true));
+run();arlTable(false);
+</script>
+</body>
+</html>
